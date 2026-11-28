@@ -42,6 +42,6 @@ public class StockEventConsumer {
         StockReservedPayload payload = jsonMapper.treeToValue(event.payload(), StockReservedPayload.class);
         log.info("재고 확보 이벤트 수신 eventId={} payload={}", event.eventId(), payload);
 
-        paymentService.pay(payload);
+        paymentService.pay(event.eventId(), payload);
     }
 }
