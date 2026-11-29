@@ -1,5 +1,6 @@
 package com.dan.sagaflow.payment.application;
 
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -21,7 +22,7 @@ class StockEventConsumerTest {
                  "payload":{"orderId":7,"productId":100,"quantity":3,"totalAmount":15000}}
                 """);
 
-        verify(paymentService).pay(new StockReservedPayload(7L, 100L, 3, 15_000L));
+        verify(paymentService).pay(eq("e-1"), eq(new StockReservedPayload(7L, 100L, 3, 15_000L)));
     }
 
     @Test

@@ -41,7 +41,7 @@ class PaymentServiceTest {
 
     @Test
     void 결제에_성공하면_COMPLETED로_저장되고_PAYMENT_COMPLETED가_미발행으로_outbox에_쌓인다() {
-        Payment payment = paymentService.pay(new StockReservedPayload(1L, 100L, 3, 15_000L));
+        Payment payment = paymentService.pay("e-1", new StockReservedPayload(1L, 100L, 3, 15_000L));
 
         Payment found = paymentRepository.findById(payment.getId()).orElseThrow();
         assertThat(found.getStatus()).isEqualTo(PaymentStatus.COMPLETED);
@@ -60,7 +60,7 @@ class PaymentServiceTest {
 
     @Test
     void 결제가_거절되면_FAILED로_저장되고_재고_복구용_정보를_담은_PAYMENT_FAILED가_쌓인다() {
-        Payment payment = paymentService.pay(new StockReservedPayload(2L, 100L, 3, 5_000_000L));
+        Payment payment = paymentService.pay("e-2", new StockReservedPayload(2L, 100L, 3, 5_000_000L));
 
         Payment found = paymentRepository.findById(payment.getId()).orElseThrow();
         assertThat(found.getStatus()).isEqualTo(PaymentStatus.FAILED);
@@ -77,7 +77,7 @@ class PaymentServiceTest {
     @Test
     void 트랜잭션이_롤백되면_결제_기록도_이벤트도_함께_사라진다() {
         assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
-            paymentService.pay(new StockReservedPayload(3L, 100L, 1, 5_000L));
+            paymentService.pay("e-3", new StockReservedPayload(3L, 100L, 1, 5_000L));
             throw new IllegalStateException("커밋 직전 장애");
         })).isInstanceOf(IllegalStateException.class);
 
