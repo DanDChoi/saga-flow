@@ -75,6 +75,13 @@ curl -X POST localhost:8081/orders -H 'Content-Type: application/json' \
 
 총액 15,000원. 재고는 10 → 7로 줄고, 주문은 `COMPLETED`가 된다.
 
+`Idempotency-Key` 헤더를 붙이면 같은 요청을 재시도해도 주문이 중복 생성되지 않는다. 같은 키로 다시 보내면 `200`과 함께 처음 만든 주문이 돌아오고, 같은 키로 다른 내용을 보내면 `409`다.
+
+```bash
+curl -X POST localhost:8081/orders -H 'Content-Type: application/json' -H 'Idempotency-Key: my-key-1' \
+  -d '{"customerId": 1, "productId": 100, "quantity": 3, "unitPrice": 5000}'
+```
+
 **B. 결제 실패: 총액이 결제 한도(1,000,000원)를 넘음 → 주문 `CANCELLED`**
 
 ```bash
