@@ -14,16 +14,27 @@ spring:
       ddl-auto: update
   kafka:
     bootstrap-servers: localhost:9092
+    listener:
+      # 리스너가 예외 없이 끝난 레코드만 그 즉시 커밋한다. 처리 도중 죽으면 커밋 전이라 메시지를 다시 받는다.
+      ack-mode: record
     consumer:
       group-id: order-service
       auto-offset-reset: earliest
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       # 토픽에 여러 종류의 이벤트가 섞이므로 문자열로 받아 eventType을 보고 직접 역직렬화한다.
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # 주기적 자동 커밋을 끈다. 처리하지 않은 메시지의 offset이 커밋되어 유실되는 일을 막는다.
+      enable-auto-commit: false
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       # outbox에 이미 JSON으로 직렬화해 둔 문자열을 그대로 보낸다.
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      # 모든 ISR 복제본이 받아야 성공으로 본다. (리더만 받고 죽어 메시지가 사라지는 일을 막는다)
+      acks: all
+      properties:
+        # 응답 유실로 재전송해도 같은 메시지가 파티션에 두 번 쓰이지 않게 한다. (acks=all 필요)
+        enable.idempotence: true
+        max.in.flight.requests.per.connection: 5
 
 outbox:
   relay:

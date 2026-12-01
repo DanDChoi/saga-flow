@@ -1,0 +1,34 @@
+package com.dan.sagaflow.notification;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.Map;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
+import org.springframework.kafka.core.ConsumerFactory;
+import org.springframework.kafka.listener.ContainerProperties;
+import org.springframework.test.context.ActiveProfiles;
+
+/** 메시지 유실/중복과 직결되는 Kafka 클라이언트 설정이 의도대로 적용됐는지 확인한다. */
+@SpringBootTest
+@ActiveProfiles("test")
+class KafkaConfigTest {
+
+    @Autowired
+    ConsumerFactory<?, ?> consumerFactory;
+
+    @Autowired
+    ConcurrentKafkaListenerContainerFactory<?, ?> listenerContainerFactory;
+
+    @Test
+    void 컨슈머는_자동_커밋을_끄고_레코드_처리가_끝난_뒤에_커밋한다() {
+        Map<String, Object> config = consumerFactory.getConfigurationProperties();
+
+        assertThat(config.get(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG)).hasToString("false");
+        assertThat(listenerContainerFactory.getContainerProperties().getAckMode())
+                .isEqualTo(ContainerProperties.AckMode.RECORD);
+    }
+}
