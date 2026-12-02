@@ -27,6 +27,15 @@ spring:
       # 주기적 자동 커밋을 끈다. 처리하지 않은 메시지의 offset이 커밋되어 유실되는 일을 막는다.
       enable-auto-commit: false
 
+kafka:
+  consumer:
+    retry:
+      # 리스너가 예외를 던지면 최대 3번 다시 시도한다. 간격은 0.5초에서 시작해 2배씩 늘고 5초를 넘지 않는다.
+      max-retries: 3
+      initial-interval-ms: 500
+      multiplier: 2.0
+      max-interval-ms: 5000
+
 management:
   endpoints:
     web:
