@@ -129,6 +129,7 @@ Kafka UI(http://localhost:8989)의 Topics에서 `order-events`, `inventory-event
 - **주문이 `CREATED`에서 안 바뀐다**: `outbox_event`에 `published_at`이 빈 행이 쌓여 있다면 해당 서비스(order/inventory/payment)가 Kafka로 발행하지 못하고 있는 것이다(브로커 확인). 그렇지 않다면 서비스 로그를 순서대로(order → inventory → payment) 확인한다. 어느 단계 로그가 끊겼는지가 곧 이벤트가 멈춘 지점이다.
 - **서비스가 DB에 연결하지 못한다**: 로컬 PostgreSQL이 5432를 이미 쓰고 있으면 compose의 postgres와 포트가 충돌한다. 로컬 PostgreSQL을 끄거나 compose의 호스트 포트를 바꾸고 각 서비스 `application.yml`의 datasource URL도 맞춘다.
 - **어떤 이벤트가 처리되지 않고 사라진 것 같다**: 재시도를 모두 소진했거나 재시도해도 소용없는 메시지(깨진 JSON 등)는 DLQ 토픽 `원본토픽.컨슈머그룹.DLT`(예: `inventory-events.payment-service.DLT`)로 보내진다. Kafka UI에서 확인한다. 실패 사유와 원본 위치는 메시지 헤더(`kafka_dlt-exception-message` 등)에 있다.
+- **DLQ에 쌓인 메시지를 확인하고 다시 처리하고 싶다 (inventory-service)**: 목록은 `GET localhost:8082/admin/dlq`로 보고, 고친 뒤 `POST localhost:8082/admin/dlq/replay?topic=<dlqTopic>&partition=<p>&offset=<o>`로 그 메시지를 다시 처리한다. 원래 토픽에 다시 넣지 않고 이 서비스의 핸들러를 직접 호출하므로 다른 서비스에는 영향이 없고, 이미 처리한 이벤트는 멱등 처리가 건너뛴다. 다시 실패하면 `422`와 사유가 돌아온다. 인증이 없는 학습용 API다.
 - **이미 쌓인 이벤트를 다시 처리하고 싶다**: 컨슈머 그룹의 offset을 지우거나 `docker compose down -v`로 처음부터 시작한다.
 
 ## 통합 테스트
