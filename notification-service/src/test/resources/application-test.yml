@@ -10,3 +10,6 @@ spring:
   kafka:
     listener:
       auto-startup: false
+    admin:
+      # 재시도 토픽 생성을 위해 기동 시 브로커에 접속하지 않는다. (브로커 없이 테스트하기 위함)
+      auto-create: false

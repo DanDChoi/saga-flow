@@ -7,8 +7,15 @@ import com.dan.sagaflow.common.event.StockFailedPayload;
 import com.dan.sagaflow.common.event.Topics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.kafka.annotation.BackOff;
+import org.springframework.kafka.annotation.DltHandler;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.annotation.RetryableTopic;
+import org.springframework.kafka.retrytopic.DltStrategy;
+import org.springframework.kafka.support.KafkaHeaders;
+import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -30,7 +37,27 @@ public class NotificationEventConsumer {
         this.notificationService = notificationService;
     }
 
-    @KafkaListener(topics = {Topics.INVENTORY_EVENTS, Topics.PAYMENT_EVENTS})
+    /**
+     * 비차단 재시도(@RetryableTopic) 적용. 처리에 실패하면 이 메시지를 재시도 토픽으로 옮기고 원래 파티션은
+     * 바로 다음 메시지로 진행한다. 지정한 시간만큼 지난 뒤 재시도 토픽에서 다시 처리하고, 모두 실패하면 DLT로 보낸다.
+     *
+     * <p>다른 서비스는 Day 36의 블로킹 재시도(같은 파티션을 막고 그 자리에서 재시도)를 쓴다. 알림은 순서가 중요하지 않고
+     * 실패 하나 때문에 뒤의 알림까지 늦으면 안 되므로 비차단 방식이 어울린다.
+     *
+     * <p>토픽 이름에 서비스 이름을 넣어(예: inventory-events-notification-service-retry-0) 같은 원본 토픽을 쓰는
+     * 다른 서비스와 이름이 겹치지 않게 한다. 예외를 던진 리스너는 ListenerExecutionFailedException으로 감싸지므로
+     * traversingCauses로 원인 예외를 따라가 분류한다.
+     */
+    @RetryableTopic(
+            attempts = "4",
+            backOff = @BackOff(delay = 1_000, multiplier = 2.0, maxDelay = 10_000),
+            exclude = {JacksonException.class, IllegalArgumentException.class},
+            traversingCauses = "true",
+            retryTopicSuffix = "-notification-service-retry",
+            dltTopicSuffix = ".notification-service.DLT",
+            dltStrategy = DltStrategy.FAIL_ON_ERROR)
+    @KafkaListener(id = "notification-events", idIsGroup = false,
+            topics = {Topics.INVENTORY_EVENTS, Topics.PAYMENT_EVENTS})
     public void onEvent(String message) {
         EventEnvelope<JsonNode> event =
                 jsonMapper.readValue(message, new TypeReference<EventEnvelope<JsonNode>>() {});
@@ -53,5 +80,11 @@ public class NotificationEventConsumer {
             }
             default -> log.debug("알림 대상이 아닌 이벤트 무시 type={}", event.eventType());
         }
+    }
+
+    /** 재시도를 모두 소진했거나 재시도 불가로 분류된 메시지가 DLT에 도착하면 호출된다. 지금은 기록만 남긴다. */
+    @DltHandler
+    public void onDeadLetter(String message, @Header(KafkaHeaders.RECEIVED_TOPIC) String topic) {
+        log.error("알림 처리 최종 실패 dlt={} message={}", topic, message);
     }
 }
