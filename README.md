@@ -131,6 +131,7 @@ Kafka UI(http://localhost:8989)의 Topics에서 `order-events`, `inventory-event
 - **notification-service의 재시도는 다른 서비스와 다르다**: 알림은 `@RetryableTopic`으로 실패한 메시지를 재시도 토픽(`payment-events-notification-service-retry-1000` 등, 숫자는 대기 시간 ms)으로 넘기고 원래 파티션은 계속 진행한다. 최종 실패는 `원본토픽.notification-service.DLT`로 간다. 재시도 토픽은 서비스 기동 시 만들어진다.
 - **어떤 이벤트가 처리되지 않고 사라진 것 같다**: 재시도를 모두 소진했거나 재시도해도 소용없는 메시지(깨진 JSON 등)는 DLQ 토픽 `원본토픽.컨슈머그룹.DLT`(예: `inventory-events.payment-service.DLT`)로 보내진다. Kafka UI에서 확인한다. 실패 사유와 원본 위치는 메시지 헤더(`kafka_dlt-exception-message` 등)에 있다.
 - **DLQ에 쌓인 메시지를 확인하고 다시 처리하고 싶다 (inventory-service)**: 목록은 `GET localhost:8082/admin/dlq`로 보고, 고친 뒤 `POST localhost:8082/admin/dlq/replay?topic=<dlqTopic>&partition=<p>&offset=<o>`로 그 메시지를 다시 처리한다. 원래 토픽에 다시 넣지 않고 이 서비스의 핸들러를 직접 호출하므로 다른 서비스에는 영향이 없고, 이미 처리한 이벤트는 멱등 처리가 건너뛴다. 다시 실패하면 `422`와 사유가 돌아온다. 인증이 없는 학습용 API다.
+- **파티션이 3개인데 순서는 어떻게 지켜지나**: compose가 자동 생성 토픽을 파티션 3개로 만든다(`KAFKA_NUM_PARTITIONS`). 모든 이벤트의 메시지 키는 `orderId`라서 같은 주문의 이벤트는 항상 같은 파티션에 순서대로 쌓이고, 순서는 파티션 안에서만 보장되므로 다른 주문끼리의 순서는 보장되지 않는다(필요도 없다). 이미 만들어진 토픽은 파티션 수가 바뀌지 않으니 `docker compose down -v`로 다시 만든다. 키 → 파티션 매핑은 `PartitionKeyTest`가 확인한다.
 - **이미 쌓인 이벤트를 다시 처리하고 싶다**: 컨슈머 그룹의 offset을 지우거나 `docker compose down -v`로 처음부터 시작한다.
 
 ## 통합 테스트
