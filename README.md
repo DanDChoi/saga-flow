@@ -132,6 +132,7 @@ Kafka UI(http://localhost:8989)의 Topics에서 `order-events`, `inventory-event
 - **어떤 이벤트가 처리되지 않고 사라진 것 같다**: 재시도를 모두 소진했거나 재시도해도 소용없는 메시지(깨진 JSON 등)는 DLQ 토픽 `원본토픽.컨슈머그룹.DLT`(예: `inventory-events.payment-service.DLT`)로 보내진다. Kafka UI에서 확인한다. 실패 사유와 원본 위치는 메시지 헤더(`kafka_dlt-exception-message` 등)에 있다.
 - **DLQ에 쌓인 메시지를 확인하고 다시 처리하고 싶다 (inventory-service)**: 목록은 `GET localhost:8082/admin/dlq`로 보고, 고친 뒤 `POST localhost:8082/admin/dlq/replay?topic=<dlqTopic>&partition=<p>&offset=<o>`로 그 메시지를 다시 처리한다. 원래 토픽에 다시 넣지 않고 이 서비스의 핸들러를 직접 호출하므로 다른 서비스에는 영향이 없고, 이미 처리한 이벤트는 멱등 처리가 건너뛴다. 다시 실패하면 `422`와 사유가 돌아온다. 인증이 없는 학습용 API다.
 - **파티션이 3개인데 순서는 어떻게 지켜지나**: compose가 자동 생성 토픽을 파티션 3개로 만든다(`KAFKA_NUM_PARTITIONS`). 모든 이벤트의 메시지 키는 `orderId`라서 같은 주문의 이벤트는 항상 같은 파티션에 순서대로 쌓이고, 순서는 파티션 안에서만 보장되므로 다른 주문끼리의 순서는 보장되지 않는다(필요도 없다). 이미 만들어진 토픽은 파티션 수가 바뀌지 않으니 `docker compose down -v`로 다시 만든다. 키 → 파티션 매핑은 `PartitionKeyTest`가 확인한다.
+- **인스턴스를 늘리면 어떻게 나뉘나 (스케일아웃 실험)**: 같은 서비스를 포트만 바꿔 하나 더 띄운다(예: `./gradlew :payment-service:bootRun --args='--server.port=8093'`). 둘 다 `group-id: payment-service`라서 리밸런싱이 일어나고, 3개 파티션이 2개/1개로 나뉜다. 로그의 `partitions assigned`로 확인하거나 `docker exec saga-kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group payment-service`로 CONSUMER-ID별 파티션을 본다. 인스턴스가 파티션 수(3)보다 많아지면 남는 인스턴스는 파티션을 받지 못하고 논다. 병렬도의 상한은 파티션 수다(할당 규칙은 `ConsumerGroupScaleOutTest`). 서비스마다 group-id가 달라야 각자 모든 이벤트를 받는다.
 - **이미 쌓인 이벤트를 다시 처리하고 싶다**: 컨슈머 그룹의 offset을 지우거나 `docker compose down -v`로 처음부터 시작한다.
 
 ## 통합 테스트
