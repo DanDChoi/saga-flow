@@ -55,4 +55,9 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,metrics
+
+logging:
+  pattern:
+    # 메시지를 처리하는 동안은 주문 ID가 [ ] 안에 찍힌다. (CorrelationLoggingConfig)
+    level: "%5p [%X{orderId:-}]"
