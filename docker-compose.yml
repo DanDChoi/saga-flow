@@ -1,3 +1,14 @@
+x-app: &app
+  profiles: ["app"]
+  restart: on-failure
+  depends_on:
+    kafka:
+      condition: service_started
+    postgres:
+      condition: service_healthy
+  environment: &app-env
+    SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+
 services:
   kafka:
     image: apache/kafka:3.9.0
@@ -60,6 +71,63 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # ---- 애플리케이션 서비스 (profile "app") ----
+  # 기본 `docker compose up`은 인프라(kafka, postgres, kafka-ui)만 띄워 로컬에서 bootRun으로 개발할 수 있게 둔다.
+  # 서비스까지 전부 컨테이너로 띄우려면: docker compose --profile app up --build
+  # 컨테이너 안에서 localhost는 자기 자신이므로 접속 주소를 도커 네트워크 이름(kafka, postgres)으로 덮어쓴다.
+  # (application.yml 값은 SPRING_* 환경변수로 덮어쓸 수 있다.)
+  order-service:
+    <<: *app
+    build:
+      context: .
+      args:
+        SERVICE: order-service
+    container_name: saga-order-service
+    ports:
+      - "8081:8081"
+    environment:
+      <<: *app-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/order_db
+
+  inventory-service:
+    <<: *app
+    build:
+      context: .
+      args:
+        SERVICE: inventory-service
+    container_name: saga-inventory-service
+    ports:
+      - "8082:8082"
+    environment:
+      <<: *app-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/inventory_db
+
+  payment-service:
+    <<: *app
+    build:
+      context: .
+      args:
+        SERVICE: payment-service
+    container_name: saga-payment-service
+    ports:
+      - "8083:8083"
+    environment:
+      <<: *app-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/payment_db
+
+  notification-service:
+    <<: *app
+    build:
+      context: .
+      args:
+        SERVICE: notification-service
+    container_name: saga-notification-service
+    ports:
+      - "8084:8084"
+    environment:
+      <<: *app-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/notification_db
 
 volumes:
   kafka-data:
