@@ -26,6 +26,20 @@ docker compose up -d
   - 서비스별 DB: `order_db`, `inventory_db`, `payment_db`, `notification_db`
   - 초기화 스크립트는 최초 기동 시에만 실행된다. 다시 만들려면 `docker compose down -v`
 
+### 서비스까지 컨테이너로 실행
+
+기본 `docker compose up -d`는 인프라만 띄운다(서비스는 `bootRun`으로 직접 실행). 네 서비스까지 전부 컨테이너로 띄우려면 `app` 프로필을 켠다.
+
+```bash
+docker compose --profile app up -d --build
+```
+
+- 이미지는 루트의 `Dockerfile` 하나로 네 서비스를 만든다(빌드 인자 `SERVICE`). 1단계에서 JDK로 `bootJar`를 만들고, 2단계에서 JRE만 담은 가벼운 이미지에 jar만 복사한다. 테스트는 이미지 빌드에서 건너뛴다.
+- 컨테이너 안의 `localhost`는 자기 자신이라, compose가 `SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:29092`, `SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/<db>`로 접속 주소를 도커 네트워크 이름으로 덮어쓴다. `application.yml`은 그대로다.
+- 포트는 그대로 order 8081, inventory 8082, payment 8083, notification 8084다. 로컬에서 `bootRun`으로 띄운 서비스와 동시에 쓰면 포트가 겹친다.
+- 서비스가 Kafka/DB보다 먼저 떠서 실패하면 `restart: on-failure`로 다시 시도한다. 로그는 `docker compose logs -f order-service`로 본다.
+- 로컬 PostgreSQL이 5432를 쓰고 있으면 compose의 postgres가 뜨지 않는다(아래 "문제가 생기면" 참고).
+
 ## 전체 흐름 수동 검증
 
 ```

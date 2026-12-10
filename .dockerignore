@@ -1,0 +1,7 @@
+.git
+.gradle
+.idea
+**/build
+!gradle/wrapper/gradle-wrapper.jar
+*.log
+.env
