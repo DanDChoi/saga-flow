@@ -12,7 +12,56 @@ Kafka 기반 이벤트 드리븐 주문 처리 파이프라인. 주문 생성 �
 
 ## 상태
 
-정상 흐름(Happy path) 구현 완료. 보상 트랜잭션, Outbox, 멱등성, DLQ는 진행 중.
+구현 완료: 정상 흐름, Saga 보상 트랜잭션(코레오그래피), Outbox, 멱등 Consumer, 재시도 + DLQ + 비차단 재시도 토픽, 파티션 키 순서 보장, 메트릭/로그 추적, Dockerfile + compose.
+통합 테스트(Testcontainers)와 컨테이너 실행은 Docker가 있는 환경에서 직접 확인해야 한다.
+
+면접 대비 정리: [docs/interview-notes.md](docs/interview-notes.md)
+
+## 아키텍처
+
+서비스는 서로 직접 호출하지 않고 Kafka 토픽으로만 이벤트를 주고받는다(코레오그래피 Saga). 각 서비스는 자기 DB만 쓰고, 이벤트는 DB 트랜잭션 안에서 outbox 테이블에 먼저 적은 뒤 릴레이가 Kafka로 발행한다.
+
+```mermaid
+flowchart LR
+    client([Client]) -->|POST /orders| order
+
+    subgraph order-service
+        order[주문 + outbox]
+    end
+    subgraph inventory-service
+        inventory[재고 + outbox]
+    end
+    subgraph payment-service
+        payment[결제 + outbox]
+    end
+    subgraph notification-service
+        notification[알림 기록]
+    end
+
+    order -- "ORDER_CREATED" --> oe[(order-events)]
+    oe --> inventory
+    inventory -- "STOCK_RESERVED / STOCK_FAILED / STOCK_RELEASED" --> ie[(inventory-events)]
+    ie --> payment
+    ie -- "STOCK_FAILED → CANCELLED" --> order
+    payment -- "PAYMENT_COMPLETED / PAYMENT_FAILED" --> pe[(payment-events)]
+    pe -- "COMPLETED / CANCELLED" --> order
+    pe -- "PAYMENT_FAILED → 재고 복구" --> inventory
+    ie --> notification
+    pe --> notification
+```
+
+| 단계 | 정상 흐름 | 실패 시 보상 |
+| --- | --- | --- |
+| 주문 생성 | `ORDER_CREATED` 발행 (주문 `CREATED`) | - |
+| 재고 차감 | `STOCK_RESERVED` | 재고 부족: `STOCK_FAILED` → 주문 `CANCELLED` (되돌릴 것 없음) |
+| 결제 | `PAYMENT_COMPLETED` → 주문 `COMPLETED` | `PAYMENT_FAILED` → 재고 복구(`STOCK_RELEASED`) + 주문 `CANCELLED` |
+
+핵심 장치:
+
+- **Outbox**: 주문/재고/결제 저장과 이벤트 기록이 같은 트랜잭션이라 "DB는 커밋됐는데 발행은 안 됨"이 생기지 않는다. 릴레이는 `FOR UPDATE SKIP LOCKED`로 여러 인스턴스가 겹치지 않게 가져간다.
+- **멱등성**: Consumer는 `processed_event`에 eventId를 기록해 중복 이벤트를 건너뛰고, 주문 API는 `Idempotency-Key`를 받는다. Producer는 `acks=all` + `enable.idempotence`.
+- **순서**: 모든 메시지 키가 `orderId`라서 한 주문의 이벤트는 같은 파티션에서 순서대로 처리된다.
+- **실패 처리**: 백오프 재시도 → 재시도 불가 예외는 즉시, 소진되면 `원본토픽.컨슈머그룹.DLT`로 보낸다. notification-service는 `@RetryableTopic` 비차단 재시도.
 
 ## 로컬 인프라 실행
 
