@@ -78,7 +78,7 @@ class OutboxEventRepositoryTest {
         publishedAt("old", cutoff.minusMinutes(1));
         publishedAt("recent", cutoff.plusMinutes(1));
 
-        int deleted = outboxEventRepository.deletePublishedBefore(cutoff);
+        int deleted = outboxEventRepository.deletePublishedBefore(cutoff, 100);
 
         assertThat(deleted).isEqualTo(1);
         assertThat(outboxEventRepository.findAll()).extracting(OutboxEvent::getEventId).containsExactly("recent");
@@ -89,9 +89,22 @@ class OutboxEventRepositoryTest {
         outboxEventRepository.saveAndFlush(newEvent("pending"));
 
         // 기준 시각을 미래로 잡아 "모든 행이 충분히 오래됐다"고 해도 미발행 행은 남아야 한다.
-        int deleted = outboxEventRepository.deletePublishedBefore(LocalDateTime.now().plusDays(1));
+        int deleted = outboxEventRepository.deletePublishedBefore(LocalDateTime.now().plusDays(1), 100);
 
         assertThat(deleted).isZero();
         assertThat(outboxEventRepository.findAll()).extracting(OutboxEvent::getEventId).containsExactly("pending");
+    }
+
+    @Test
+    void limit만큼만_지운다() {
+        LocalDateTime old = LocalDateTime.now().minusDays(30);
+        for (int i = 1; i <= 5; i++) {
+            publishedAt("old-" + i, old);
+        }
+
+        int deleted = outboxEventRepository.deletePublishedBefore(LocalDateTime.now().minusDays(7), 2);
+
+        assertThat(deleted).isEqualTo(2);
+        assertThat(outboxEventRepository.count()).isEqualTo(3);
     }
 }
