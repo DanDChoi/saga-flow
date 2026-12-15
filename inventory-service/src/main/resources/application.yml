@@ -48,6 +48,13 @@ outbox:
     interval-ms: 3600000
     batch-size: 1000
 
+processed-event:
+  cleanup:
+    # 멱등성 기록을 retention-days가 지난 것부터 지운다. Kafka 토픽 retention(기본 7일)보다 길어야 한다. 아니면 기동 시 예외.
+    retention-days: 14
+    interval-ms: 3600000
+    batch-size: 1000
+
 kafka:
   consumer:
     retry:

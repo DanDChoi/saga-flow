@@ -18,3 +18,7 @@ outbox:
   cleanup:
     # 정리 작업도 테스트에서 직접 호출한다.
     enabled: false
+
+processed-event:
+  cleanup:
+    enabled: false
