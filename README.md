@@ -12,7 +12,7 @@ Kafka 기반 이벤트 드리븐 주문 처리 파이프라인. 주문 생성 �
 
 ## 상태
 
-구현 완료: 정상 흐름, Saga 보상 트랜잭션(코레오그래피), Outbox, 멱등 Consumer, 재시도 + DLQ + 비차단 재시도 토픽, 파티션 키 순서 보장, 메트릭/로그 추적, Dockerfile + compose.
+구현 완료: 정상 흐름, Saga 보상 트랜잭션(코레오그래피), Outbox, 멱등 Consumer, 재시도 + DLQ + 비차단 재시도 토픽, 파티션 키 순서 보장, 메트릭/로그 추적, Dockerfile + compose, 오래된 outbox/processed_event 정리.
 통합 테스트(Testcontainers)와 컨테이너 실행은 Docker가 있는 환경에서 직접 확인해야 한다.
 
 면접 대비 정리: [docs/interview-notes.md](docs/interview-notes.md)
@@ -60,6 +60,7 @@ flowchart LR
 
 - **Outbox**: 주문/재고/결제 저장과 이벤트 기록이 같은 트랜잭션이라 "DB는 커밋됐는데 발행은 안 됨"이 생기지 않는다. 릴레이는 `FOR UPDATE SKIP LOCKED`로 여러 인스턴스가 겹치지 않게 가져간다.
 - **멱등성**: Consumer는 `processed_event`에 eventId를 기록해 중복 이벤트를 건너뛰고, 주문 API는 `Idempotency-Key`를 받는다. Producer는 `acks=all` + `enable.idempotence`.
+- **정리**: 발행이 끝난 outbox 행(기본 7일)과 처리 기록 processed_event(기본 14일)는 주기적으로 배치로 지운다. 미발행 outbox 행은 절대 지우지 않고, processed_event 보관 기간은 Kafka 토픽 retention(기본 7일)보다 길어야 한다(아니면 서비스가 기동하지 않는다). 설정은 `outbox.cleanup.*`, `processed-event.cleanup.*`.
 - **순서**: 모든 메시지 키가 `orderId`라서 한 주문의 이벤트는 같은 파티션에서 순서대로 처리된다.
 - **실패 처리**: 백오프 재시도 → 재시도 불가 예외는 즉시, 소진되면 `원본토픽.컨슈머그룹.DLT`로 보낸다. notification-service는 `@RetryableTopic` 비차단 재시도.
 
