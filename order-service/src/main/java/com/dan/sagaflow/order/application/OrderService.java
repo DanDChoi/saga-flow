@@ -1,6 +1,7 @@
 package com.dan.sagaflow.order.application;
 
 import com.dan.sagaflow.common.event.EventEnvelope;
+import com.dan.sagaflow.common.event.OrderCancelledPayload;
 import com.dan.sagaflow.common.event.OrderCreatedPayload;
 import com.dan.sagaflow.common.event.Topics;
 import com.dan.sagaflow.order.api.CreateOrderRequest;
@@ -84,6 +85,28 @@ public class OrderService {
     @Transactional
     public void cancelOrder(Long orderId) {
         changeStatus(orderId, Order::cancel);
+    }
+
+    /**
+     * 결과 이벤트가 오지 않아 멈춘 주문을 타임아웃으로 취소하고, 같은 트랜잭션에서 ORDER_CANCELLED를 outbox에 기록한다. (Day 53)
+     *
+     * <p>{@link #cancelOrder}와 다른 점: 재고 부족/결제 실패로 인한 취소는 다른 서비스가 이미 알고 있지만,
+     * 타임아웃 취소는 order-service만 안다. 그래서 이벤트를 내야 inventory/payment가 자기가 한 일을 되돌릴 수 있다.
+     * 주문 상태 변경과 이벤트 기록이 같은 트랜잭션이라 "취소는 됐는데 이벤트가 없는" 일이 없다.
+     *
+     * <p>CREATED가 아닌 주문(그 사이 결과 이벤트로 이미 끝난 주문)이면 상태 전이 규칙이 예외를 던져 트랜잭션이 롤백되고
+     * 이벤트도 기록되지 않는다. 이 경합을 예외 대신 정상 흐름으로 다루는 일은 Day 54에서 한다.
+     */
+    @Transactional
+    public void timeoutOrder(Long orderId) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new IllegalArgumentException("타임아웃 처리할 주문이 없음 orderId=" + orderId));
+        order.cancel();
+        outboxWriter.append(Topics.ORDER_EVENTS, EventEnvelope.of(OrderCancelledPayload.EVENT_TYPE,
+                String.valueOf(order.getId()),
+                new OrderCancelledPayload(order.getId(), order.getProductId(), order.getQuantity(),
+                        OrderCancelledPayload.REASON_TIMEOUT)));
+        log.warn("결과 이벤트가 오지 않아 타임아웃으로 주문 취소 orderId={}", order.getId());
     }
 
     /**
