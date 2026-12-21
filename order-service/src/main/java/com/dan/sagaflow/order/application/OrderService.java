@@ -8,6 +8,7 @@ import com.dan.sagaflow.order.api.CreateOrderRequest;
 import com.dan.sagaflow.order.domain.Order;
 import com.dan.sagaflow.order.domain.InvalidOrderStatusTransitionException;
 import com.dan.sagaflow.order.domain.OrderRepository;
+import com.dan.sagaflow.order.domain.OrderStatus;
 import com.dan.sagaflow.order.outbox.OutboxWriter;
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -94,19 +95,30 @@ public class OrderService {
      * 타임아웃 취소는 order-service만 안다. 그래서 이벤트를 내야 inventory/payment가 자기가 한 일을 되돌릴 수 있다.
      * 주문 상태 변경과 이벤트 기록이 같은 트랜잭션이라 "취소는 됐는데 이벤트가 없는" 일이 없다.
      *
-     * <p>CREATED가 아닌 주문(그 사이 결과 이벤트로 이미 끝난 주문)이면 상태 전이 규칙이 예외를 던져 트랜잭션이 롤백되고
-     * 이벤트도 기록되지 않는다. 이 경합을 예외 대신 정상 흐름으로 다루는 일은 Day 54에서 한다.
+     * <p>경합 (Day 54): 타임아웃 대상으로 조회한 뒤 여기 오기 전에 결과 이벤트가 먼저 처리되어 주문이 이미 끝났을 수 있다.
+     * 이는 정상적인 경합이라 예외가 아니라 "할 일 없음"으로 보고 false를 돌려준다. 이벤트도 내지 않는다.
+     * 잠금을 걸고 읽으므로, 동시에 처리 중인 결과 이벤트와는 한쪽이 끝난 뒤 순서대로 판단한다.
+     *
+     * @return 실제로 타임아웃 취소했으면 true
      */
     @Transactional
-    public void timeoutOrder(Long orderId) {
-        Order order = orderRepository.findById(orderId)
-                .orElseThrow(() -> new IllegalArgumentException("타임아웃 처리할 주문이 없음 orderId=" + orderId));
+    public boolean timeoutOrder(Long orderId) {
+        Order order = orderRepository.findByIdForUpdate(orderId).orElse(null);
+        if (order == null) {
+            log.warn("타임아웃 처리할 주문이 없음 orderId={}", orderId);
+            return false;
+        }
+        if (order.getStatus() != OrderStatus.CREATED) {
+            log.info("이미 끝난 주문이라 타임아웃 취소하지 않음 orderId={} status={}", orderId, order.getStatus());
+            return false;
+        }
         order.cancel();
         outboxWriter.append(Topics.ORDER_EVENTS, EventEnvelope.of(OrderCancelledPayload.EVENT_TYPE,
                 String.valueOf(order.getId()),
                 new OrderCancelledPayload(order.getId(), order.getProductId(), order.getQuantity(),
                         OrderCancelledPayload.REASON_TIMEOUT)));
         log.warn("결과 이벤트가 오지 않아 타임아웃으로 주문 취소 orderId={}", order.getId());
+        return true;
     }
 
     /**
@@ -114,7 +126,8 @@ public class OrderService {
      * 이는 재시도해도 결과가 같은 일이므로 예외를 밖으로 던지지 않고 경고만 남긴다.
      */
     private void changeStatus(Long orderId, Consumer<Order> change) {
-        orderRepository.findById(orderId).ifPresentOrElse(order -> {
+        // 타임아웃 취소와 동시에 처리될 수 있어 잠금을 걸고 읽는다. (Day 54, findByIdForUpdate 참고)
+        orderRepository.findByIdForUpdate(orderId).ifPresentOrElse(order -> {
             try {
                 change.accept(order);
             } catch (InvalidOrderStatusTransitionException e) {
