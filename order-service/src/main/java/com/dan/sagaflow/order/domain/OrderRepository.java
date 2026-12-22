@@ -30,8 +30,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
      *
      * <p>재고/결제 결과 이벤트가 영영 오지 않으면 주문은 CREATED에 멈춘다. 이런 주문을 찾아 타임아웃으로 취소하기 위한 조회다.
      * 최종 상태(COMPLETED/CANCELLED)인 주문은 대상이 아니다.
-     * SKIP LOCKED: 타임아웃 작업이 여러 인스턴스에서 돌아도 같은 주문을 두 번 처리하지 않는다.
-     * 잠금은 트랜잭션이 끝날 때 풀리므로 트랜잭션 안에서 호출해야 한다.
+     * SKIP LOCKED: 다른 트랜잭션이 잠근 주문은 기다리지 않고 건너뛴다.
+     * 잠금은 트랜잭션이 끝날 때 풀리므로 트랜잭션 안에서 호출해야 한다. 조회 트랜잭션이 끝난 뒤의 중복 처리는
+     * {@code OrderService.timeoutOrder}가 잠금을 다시 걸고 상태를 확인해 막는다.
      */
     @Query(value = """
             SELECT * FROM orders

@@ -46,6 +46,13 @@ outbox:
     interval-ms: 3600000
     batch-size: 1000
 
+order:
+  timeout:
+    # CREATED인 채로 after-seconds가 지난 주문을 interval-ms마다 최대 batch-size개씩 취소한다.
+    after-seconds: 300
+    interval-ms: 10000
+    batch-size: 100
+
 kafka:
   consumer:
     retry:
