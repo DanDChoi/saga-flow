@@ -6,8 +6,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.dan.sagaflow.common.event.OrderCreatedPayload;
 import com.dan.sagaflow.common.event.PaymentFailedPayload;
 import com.dan.sagaflow.common.event.Topics;
+import com.dan.sagaflow.inventory.domain.ReservationStatus;
 import com.dan.sagaflow.inventory.domain.Stock;
 import com.dan.sagaflow.inventory.domain.StockRepository;
+import com.dan.sagaflow.inventory.domain.StockReservation;
+import com.dan.sagaflow.inventory.domain.StockReservationRepository;
 import com.dan.sagaflow.inventory.outbox.OutboxEvent;
 import com.dan.sagaflow.inventory.outbox.OutboxEventRepository;
 import java.util.List;
@@ -32,6 +35,9 @@ class StockServiceTest {
     OutboxEventRepository outboxEventRepository;
 
     @Autowired
+    StockReservationRepository reservationRepository;
+
+    @Autowired
     TransactionTemplate transactionTemplate;
 
     List<OutboxEvent> outboxOf(long orderId) {
@@ -52,6 +58,11 @@ class StockServiceTest {
         assertThat(events.get(0).getTopic()).isEqualTo(Topics.INVENTORY_EVENTS);
         assertThat(events.get(0).isPublished()).isFalse();
         assertThat(events.get(0).getPayload()).contains("\"totalAmount\":20000");
+
+        StockReservation reservation = reservationRepository.findById(101L).orElseThrow();
+        assertThat(reservation.getProductId()).isEqualTo(1L);
+        assertThat(reservation.getQuantity()).isEqualTo(4);
+        assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.RESERVED);
     }
 
     @Test
@@ -64,6 +75,7 @@ class StockServiceTest {
         List<OutboxEvent> events = outboxOf(102L);
         assertThat(events).extracting(OutboxEvent::getEventType).containsExactly("STOCK_FAILED");
         assertThat(events.get(0).getPayload()).contains("재고 부족");
+        assertThat(reservationRepository.existsById(102L)).isFalse();
     }
 
     @Test
@@ -84,6 +96,7 @@ class StockServiceTest {
 
         assertThat(stockRepository.findById(3L).orElseThrow().getQuantity()).isEqualTo(10);
         assertThat(outboxOf(104L)).isEmpty();
+        assertThat(reservationRepository.existsById(104L)).isFalse();
     }
 
     @Test

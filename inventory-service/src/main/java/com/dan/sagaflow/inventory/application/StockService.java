@@ -10,6 +10,8 @@ import com.dan.sagaflow.common.event.Topics;
 import com.dan.sagaflow.inventory.domain.InsufficientStockException;
 import com.dan.sagaflow.inventory.domain.Stock;
 import com.dan.sagaflow.inventory.domain.StockRepository;
+import com.dan.sagaflow.inventory.domain.StockReservation;
+import com.dan.sagaflow.inventory.domain.StockReservationRepository;
 import com.dan.sagaflow.inventory.idempotency.ProcessedEvent;
 import com.dan.sagaflow.inventory.idempotency.ProcessedEventRepository;
 import com.dan.sagaflow.inventory.outbox.OutboxWriter;
@@ -31,15 +33,19 @@ public class StockService {
     private final OutboxWriter outboxWriter;
     private final ProcessedEventRepository processedEventRepository;
 
+    private final StockReservationRepository reservationRepository;
+
     public StockService(StockRepository stockRepository, OutboxWriter outboxWriter,
-                        ProcessedEventRepository processedEventRepository) {
+                        ProcessedEventRepository processedEventRepository,
+                        StockReservationRepository reservationRepository) {
+        this.reservationRepository = reservationRepository;
         this.stockRepository = stockRepository;
         this.outboxWriter = outboxWriter;
         this.processedEventRepository = processedEventRepository;
     }
 
     /**
-     * 주문 수량만큼 재고를 확보(차감)하고 STOCK_RESERVED를 기록한다.
+     * 주문 수량만큼 재고를 확보(차감)하고, 예약 기록을 남기고, STOCK_RESERVED를 기록한다.
      * 재고가 부족하거나 상품이 없으면 재고는 그대로 두고 STOCK_FAILED를 기록한다.
      * 재고 부족은 예상 가능한 정상 결과라 예외로 올리지 않는다. (예외를 올리면 트랜잭션이 롤백되어 이벤트도 사라진다)
      *
@@ -55,6 +61,8 @@ public class StockService {
             Stock stock = stockRepository.findByProductIdForUpdate(order.productId())
                     .orElseThrow(() -> new InsufficientStockException(order.productId(), order.quantity(), 0));
             stock.decrease(order.quantity());
+            // 차감과 같은 트랜잭션에 남겨, "차감됐는데 예약 기록이 없는" 일이 없게 한다. (Day 57)
+            reservationRepository.save(new StockReservation(order.orderId(), order.productId(), order.quantity()));
             outboxWriter.append(Topics.INVENTORY_EVENTS, EventEnvelope.of(StockReservedPayload.EVENT_TYPE, key,
                     new StockReservedPayload(order.orderId(), order.productId(), order.quantity(), order.totalAmount())));
             log.info("재고 차감 완료 orderId={}", order.orderId());
