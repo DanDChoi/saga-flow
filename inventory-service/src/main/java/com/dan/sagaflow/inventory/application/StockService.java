@@ -75,13 +75,19 @@ public class StockService {
 
     /**
      * 결제 실패로 차감했던 재고를 되돌리고(보상) STOCK_RELEASED를 기록한다.
-     * 차감된 적이 있는 상품이어야 하므로 재고 행이 없으면 상태가 잘못된 것이라 예외를 던진다.
+     * 예약 기록이 없는 주문은 차감한 적이 없으므로 아무것도 되돌리지 않고 이벤트도 내지 않는다. (Day 58)
+     * 예약이 있는데 재고 행이 없으면 상태가 잘못된 것이라 예외를 던진다.
      *
      * <p>멱등: 이미 처리한 eventId면 아무것도 하지 않는다. (재고가 두 번 복구되면 없던 재고가 생긴다)
      */
     @Transactional
     public void release(String eventId, PaymentFailedPayload failed) {
         if (alreadyProcessed(eventId, PaymentFailedPayload.EVENT_TYPE)) {
+            return;
+        }
+        // 재시도해도 결과가 같으므로 예외를 던지지 않는다. 처리한 이벤트 기록은 그대로 커밋한다.
+        if (!reservationRepository.existsById(failed.orderId())) {
+            log.warn("예약 기록이 없어 재고를 복구하지 않음 orderId={}", failed.orderId());
             return;
         }
         Stock stock = stockRepository.findByProductIdForUpdate(failed.productId())
