@@ -113,9 +113,21 @@ class StockServiceTest {
 
     @Test
     void 재고_행이_없는_상품은_복구할_수_없고_이벤트도_남기지_않는다() {
+        reservationRepository.save(new StockReservation(106L, 998L, 1));
+
         assertThatThrownBy(() -> stockService.release("r-106", new PaymentFailedPayload(106L, 998L, 1, "결제 실패")))
                 .isInstanceOf(IllegalStateException.class);
 
         assertThat(outboxOf(106L)).isEmpty();
+    }
+
+    @Test
+    void 예약_기록이_없는_주문은_재고를_복구하지_않고_이벤트도_내지_않는다() {
+        stockRepository.save(new Stock(5L, 10));
+
+        stockService.release("r-107", new PaymentFailedPayload(107L, 5L, 4, "결제 실패"));
+
+        assertThat(stockRepository.findById(5L).orElseThrow().getQuantity()).isEqualTo(10);
+        assertThat(outboxOf(107L)).isEmpty();
     }
 }
