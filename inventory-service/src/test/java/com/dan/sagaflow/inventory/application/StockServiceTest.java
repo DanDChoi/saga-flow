@@ -14,6 +14,9 @@ import com.dan.sagaflow.inventory.domain.StockReservationRepository;
 import com.dan.sagaflow.inventory.outbox.OutboxEvent;
 import com.dan.sagaflow.inventory.outbox.OutboxEventRepository;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -109,6 +112,8 @@ class StockServiceTest {
         assertThat(stockRepository.findById(4L).orElseThrow().getQuantity()).isEqualTo(10);
         assertThat(outboxOf(105L)).extracting(OutboxEvent::getEventType)
                 .containsExactlyInAnyOrder("STOCK_RESERVED", "STOCK_RELEASED");
+        assertThat(reservationRepository.findById(105L).orElseThrow().getStatus())
+                .isEqualTo(ReservationStatus.RELEASED);
     }
 
     @Test
@@ -129,5 +134,54 @@ class StockServiceTest {
 
         assertThat(stockRepository.findById(5L).orElseThrow().getQuantity()).isEqualTo(10);
         assertThat(outboxOf(107L)).isEmpty();
+    }
+
+    @Test
+    void 이미_해제한_예약은_다른_eventId로_또_요청해도_두_번_복구하지_않는다() {
+        stockRepository.save(new Stock(6L, 10));
+        stockService.reserve("e-108", new OrderCreatedPayload(108L, 1L, 6L, 4, 20_000L));
+        stockService.release("r-108-a", new PaymentFailedPayload(108L, 6L, 4, "결제 실패"));
+
+        stockService.release("r-108-b", new PaymentFailedPayload(108L, 6L, 4, "결제 실패"));
+
+        assertThat(stockRepository.findById(6L).orElseThrow().getQuantity()).isEqualTo(10);
+        assertThat(outboxOf(108L)).extracting(OutboxEvent::getEventType)
+                .containsExactlyInAnyOrder("STOCK_RESERVED", "STOCK_RELEASED");
+    }
+
+    @Test
+    void 해제가_커밋되기_전에_온_다른_해제는_기다렸다가_건너뛴다() throws Exception {
+        stockRepository.save(new Stock(7L, 10));
+        stockService.reserve("e-109", new OrderCreatedPayload(109L, 1L, 7L, 4, 20_000L));
+        CountDownLatch released = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+
+        // 첫 번째 해제는 커밋하지 않은 채 예약 행의 잠금을 쥐고 있다.
+        CompletableFuture<Void> first = CompletableFuture.runAsync(() ->
+                transactionTemplate.executeWithoutResult(status -> {
+                    stockService.release("r-109-a", new PaymentFailedPayload(109L, 7L, 4, "결제 실패"));
+                    released.countDown();
+                    await(commit);
+                }));
+        assertThat(released.await(10, TimeUnit.SECONDS)).isTrue();
+
+        CompletableFuture<Void> second = CompletableFuture.runAsync(() ->
+                stockService.release("r-109-b", new PaymentFailedPayload(109L, 7L, 4, "결제 실패")));
+        Thread.sleep(300);
+        assertThat(second).isNotDone();
+
+        commit.countDown();
+        first.get(10, TimeUnit.SECONDS);
+        second.get(10, TimeUnit.SECONDS);
+
+        assertThat(stockRepository.findById(7L).orElseThrow().getQuantity()).isEqualTo(10);
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 }

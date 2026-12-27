@@ -8,6 +8,7 @@ import com.dan.sagaflow.common.event.StockReleasedPayload;
 import com.dan.sagaflow.common.event.StockReservedPayload;
 import com.dan.sagaflow.common.event.Topics;
 import com.dan.sagaflow.inventory.domain.InsufficientStockException;
+import com.dan.sagaflow.inventory.domain.ReservationStatus;
 import com.dan.sagaflow.inventory.domain.Stock;
 import com.dan.sagaflow.inventory.domain.StockRepository;
 import com.dan.sagaflow.inventory.domain.StockReservation;
@@ -76,6 +77,7 @@ public class StockService {
     /**
      * 결제 실패로 차감했던 재고를 되돌리고(보상) STOCK_RELEASED를 기록한다.
      * 예약 기록이 없는 주문은 차감한 적이 없으므로 아무것도 되돌리지 않고 이벤트도 내지 않는다. (Day 58)
+     * 이미 RELEASED인 예약도 마찬가지로 건너뛴다. 복구하면 예약을 RELEASED로 바꾼다. (Day 59)
      * 예약이 있는데 재고 행이 없으면 상태가 잘못된 것이라 예외를 던진다.
      *
      * <p>멱등: 이미 처리한 eventId면 아무것도 하지 않는다. (재고가 두 번 복구되면 없던 재고가 생긴다)
@@ -86,13 +88,20 @@ public class StockService {
             return;
         }
         // 재시도해도 결과가 같으므로 예외를 던지지 않는다. 처리한 이벤트 기록은 그대로 커밋한다.
-        if (!reservationRepository.existsById(failed.orderId())) {
+        StockReservation reservation = reservationRepository.findByOrderIdForUpdate(failed.orderId()).orElse(null);
+        if (reservation == null) {
             log.warn("예약 기록이 없어 재고를 복구하지 않음 orderId={}", failed.orderId());
+            return;
+        }
+        // eventId가 달라 processed_event로는 걸러지지 않는 중복 해제를 예약 상태로 막는다.
+        if (reservation.getStatus() == ReservationStatus.RELEASED) {
+            log.info("이미 해제한 예약이라 재고를 복구하지 않음 orderId={}", failed.orderId());
             return;
         }
         Stock stock = stockRepository.findByProductIdForUpdate(failed.productId())
                 .orElseThrow(() -> new IllegalStateException("복구할 재고 행이 없음 productId=" + failed.productId()));
         stock.increase(failed.quantity());
+        reservation.release();
         outboxWriter.append(Topics.INVENTORY_EVENTS, EventEnvelope.of(StockReleasedPayload.EVENT_TYPE,
                 String.valueOf(failed.orderId()),
                 new StockReleasedPayload(failed.orderId(), failed.productId(), failed.quantity())));
