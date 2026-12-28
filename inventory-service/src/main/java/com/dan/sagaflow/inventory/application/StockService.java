@@ -1,6 +1,7 @@
 package com.dan.sagaflow.inventory.application;
 
 import com.dan.sagaflow.common.event.EventEnvelope;
+import com.dan.sagaflow.common.event.OrderCancelledPayload;
 import com.dan.sagaflow.common.event.OrderCreatedPayload;
 import com.dan.sagaflow.common.event.PaymentFailedPayload;
 import com.dan.sagaflow.common.event.StockFailedPayload;
@@ -107,6 +108,19 @@ public class StockService {
                 new StockReleasedPayload(failed.orderId(), failed.productId(), failed.quantity())));
         log.info("결제 실패로 재고 복구 orderId={} productId={} quantity={}",
                 failed.orderId(), failed.productId(), failed.quantity());
+    }
+
+    /**
+     * 주문이 취소되었을 때의 처리. 지금은 골격이라 로그만 남긴다. 재고 복구는 Day 61에서 붙인다.
+     *
+     * <p>멱등: 이미 처리한 eventId면 아무것도 하지 않는다.
+     */
+    @Transactional
+    public void cancelReservation(String eventId, OrderCancelledPayload cancelled) {
+        if (alreadyProcessed(eventId, OrderCancelledPayload.EVENT_TYPE)) {
+            return;
+        }
+        log.info("주문 취소 수신 orderId={} reason={}", cancelled.orderId(), cancelled.reason());
     }
 
     /**
