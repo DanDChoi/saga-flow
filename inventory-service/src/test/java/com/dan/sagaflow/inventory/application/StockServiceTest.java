@@ -3,6 +3,7 @@ package com.dan.sagaflow.inventory.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.dan.sagaflow.common.event.OrderCancelledPayload;
 import com.dan.sagaflow.common.event.OrderCreatedPayload;
 import com.dan.sagaflow.common.event.PaymentFailedPayload;
 import com.dan.sagaflow.common.event.Topics;
@@ -175,6 +176,44 @@ class StockServiceTest {
         second.get(10, TimeUnit.SECONDS);
 
         assertThat(stockRepository.findById(7L).orElseThrow().getQuantity()).isEqualTo(10);
+    }
+
+    @Test
+    void 주문이_취소되면_예약_수량만큼_복구하고_STOCK_RELEASED를_낸다() {
+        stockRepository.save(new Stock(8L, 10));
+        stockService.reserve("e-110", new OrderCreatedPayload(110L, 1L, 8L, 4, 20_000L));
+
+        // 이벤트의 수량(9)은 믿지 않고 예약 기록(4)을 따른다.
+        stockService.cancelReservation("c-110", new OrderCancelledPayload(110L, 8L, 9, "TIMEOUT"));
+
+        assertThat(stockRepository.findById(8L).orElseThrow().getQuantity()).isEqualTo(10);
+        assertThat(reservationRepository.findById(110L).orElseThrow().getStatus())
+                .isEqualTo(ReservationStatus.RELEASED);
+        assertThat(outboxOf(110L)).extracting(OutboxEvent::getEventType)
+                .containsExactlyInAnyOrder("STOCK_RESERVED", "STOCK_RELEASED");
+    }
+
+    @Test
+    void 결제_실패로_이미_복구한_주문은_취소가_와도_두_번_복구하지_않는다() {
+        stockRepository.save(new Stock(9L, 10));
+        stockService.reserve("e-111", new OrderCreatedPayload(111L, 1L, 9L, 4, 20_000L));
+        stockService.release("r-111", new PaymentFailedPayload(111L, 9L, 4, "결제 실패"));
+
+        stockService.cancelReservation("c-111", new OrderCancelledPayload(111L, 9L, 4, "TIMEOUT"));
+
+        assertThat(stockRepository.findById(9L).orElseThrow().getQuantity()).isEqualTo(10);
+        assertThat(outboxOf(111L)).extracting(OutboxEvent::getEventType)
+                .containsExactlyInAnyOrder("STOCK_RESERVED", "STOCK_RELEASED");
+    }
+
+    @Test
+    void 예약이_없는_주문의_취소는_무시한다() {
+        stockRepository.save(new Stock(10L, 10));
+
+        stockService.cancelReservation("c-112", new OrderCancelledPayload(112L, 10L, 4, "TIMEOUT"));
+
+        assertThat(stockRepository.findById(10L).orElseThrow().getQuantity()).isEqualTo(10);
+        assertThat(outboxOf(112L)).isEmpty();
     }
 
     private static void await(CountDownLatch latch) {
