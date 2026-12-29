@@ -88,30 +88,13 @@ public class StockService {
         if (alreadyProcessed(eventId, PaymentFailedPayload.EVENT_TYPE)) {
             return;
         }
-        // 재시도해도 결과가 같으므로 예외를 던지지 않는다. 처리한 이벤트 기록은 그대로 커밋한다.
-        StockReservation reservation = reservationRepository.findByOrderIdForUpdate(failed.orderId()).orElse(null);
-        if (reservation == null) {
-            log.warn("예약 기록이 없어 재고를 복구하지 않음 orderId={}", failed.orderId());
-            return;
-        }
-        // eventId가 달라 processed_event로는 걸러지지 않는 중복 해제를 예약 상태로 막는다.
-        if (reservation.getStatus() == ReservationStatus.RELEASED) {
-            log.info("이미 해제한 예약이라 재고를 복구하지 않음 orderId={}", failed.orderId());
-            return;
-        }
-        Stock stock = stockRepository.findByProductIdForUpdate(failed.productId())
-                .orElseThrow(() -> new IllegalStateException("복구할 재고 행이 없음 productId=" + failed.productId()));
-        stock.increase(failed.quantity());
-        reservation.release();
-        outboxWriter.append(Topics.INVENTORY_EVENTS, EventEnvelope.of(StockReleasedPayload.EVENT_TYPE,
-                String.valueOf(failed.orderId()),
-                new StockReleasedPayload(failed.orderId(), failed.productId(), failed.quantity())));
-        log.info("결제 실패로 재고 복구 orderId={} productId={} quantity={}",
-                failed.orderId(), failed.productId(), failed.quantity());
+        restoreReserved(failed.orderId(), "결제 실패");
     }
 
     /**
-     * 주문이 취소되었을 때의 처리. 지금은 골격이라 로그만 남긴다. 재고 복구는 Day 61에서 붙인다.
+     * 주문이 취소되었을 때 예약해 둔 재고를 되돌리고 STOCK_RELEASED를 기록한다. (Day 61)
+     * 예약이 없거나(재고 부족 등) 이미 해제됐으면 아무것도 하지 않는다.
+     * 복구 상품과 수량은 이벤트가 아니라 예약 기록을 따른다.
      *
      * <p>멱등: 이미 처리한 eventId면 아무것도 하지 않는다.
      */
@@ -120,7 +103,36 @@ public class StockService {
         if (alreadyProcessed(eventId, OrderCancelledPayload.EVENT_TYPE)) {
             return;
         }
-        log.info("주문 취소 수신 orderId={} reason={}", cancelled.orderId(), cancelled.reason());
+        restoreReserved(cancelled.orderId(), "주문 취소(" + cancelled.reason() + ")");
+    }
+
+    /**
+     * 주문의 RESERVED 예약을 해제하고 재고를 되돌린다. 결제 실패와 주문 취소가 같이 쓴다.
+     * 둘은 서로 다른 토픽에서 동시에 올 수 있어, 예약 행을 잠그고 읽어 한 번만 복구한다.
+     * 호출자의 트랜잭션 안에서 실행된다.
+     */
+    private void restoreReserved(Long orderId, String cause) {
+        // 재시도해도 결과가 같으므로 예외를 던지지 않는다. 처리한 이벤트 기록은 그대로 커밋한다.
+        StockReservation reservation = reservationRepository.findByOrderIdForUpdate(orderId).orElse(null);
+        if (reservation == null) {
+            log.warn("예약 기록이 없어 재고를 복구하지 않음 orderId={} cause={}", orderId, cause);
+            return;
+        }
+        // eventId가 달라 processed_event로는 걸러지지 않는 중복 해제를 예약 상태로 막는다.
+        if (reservation.getStatus() == ReservationStatus.RELEASED) {
+            log.info("이미 해제한 예약이라 재고를 복구하지 않음 orderId={} cause={}", orderId, cause);
+            return;
+        }
+        Stock stock = stockRepository.findByProductIdForUpdate(reservation.getProductId())
+                .orElseThrow(() -> new IllegalStateException(
+                        "복구할 재고 행이 없음 productId=" + reservation.getProductId()));
+        stock.increase(reservation.getQuantity());
+        reservation.release();
+        outboxWriter.append(Topics.INVENTORY_EVENTS, EventEnvelope.of(StockReleasedPayload.EVENT_TYPE,
+                String.valueOf(orderId),
+                new StockReleasedPayload(orderId, reservation.getProductId(), reservation.getQuantity())));
+        log.info("재고 복구 orderId={} productId={} quantity={} cause={}",
+                orderId, reservation.getProductId(), reservation.getQuantity(), cause);
     }
 
     /**
