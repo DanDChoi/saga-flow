@@ -55,6 +55,14 @@ public class Payment {
         return new Payment(orderId, amount, PaymentStatus.FAILED, reason);
     }
 
+    /** 받은 결제를 환불 처리한다. COMPLETED가 아니면 상태를 그대로 두고 예외를 던진다. 실제 환불 요청은 호출한 쪽이 한다. */
+    public void refund() {
+        if (!status.canTransitionTo(PaymentStatus.REFUNDED)) {
+            throw new IllegalStateException("환불할 수 없는 결제 orderId=%d status=%s".formatted(orderId, status));
+        }
+        this.status = PaymentStatus.REFUNDED;
+    }
+
     @PrePersist
     void onCreate() {
         this.createdAt = LocalDateTime.now();
