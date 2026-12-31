@@ -1,6 +1,7 @@
 package com.dan.sagaflow.payment.application;
 
 import com.dan.sagaflow.common.event.EventEnvelope;
+import com.dan.sagaflow.common.event.OrderCancelledPayload;
 import com.dan.sagaflow.common.event.PaymentCompletedPayload;
 import com.dan.sagaflow.common.event.PaymentFailedPayload;
 import com.dan.sagaflow.common.event.StockReservedPayload;
@@ -47,7 +48,7 @@ public class PaymentService {
      */
     @Transactional
     public Payment pay(String eventId, StockReservedPayload reserved) {
-        if (alreadyProcessed(eventId)) {
+        if (alreadyProcessed(eventId, StockReservedPayload.EVENT_TYPE)) {
             return null;
         }
         Long orderId = reserved.orderId();
@@ -70,18 +71,31 @@ public class PaymentService {
     }
 
     /**
+     * 주문이 취소되었을 때의 처리. 지금은 골격이라 로그만 남긴다. 취소 표시와 환불은 Day 64 이후에 붙인다.
+     *
+     * <p>멱등: 이미 처리한 eventId면 아무것도 하지 않는다.
+     */
+    @Transactional
+    public void cancel(String eventId, OrderCancelledPayload cancelled) {
+        if (alreadyProcessed(eventId, OrderCancelledPayload.EVENT_TYPE)) {
+            return;
+        }
+        log.info("주문 취소 수신 orderId={} reason={}", cancelled.orderId(), cancelled.reason());
+    }
+
+    /**
      * 이 eventId를 처리했다고 기록하고, 이미 기록돼 있었으면 true를 돌려준다.
      *
      * <p>기록은 호출자의 트랜잭션에 참여하므로 결제 기록과 함께 커밋/롤백된다.
      * 거의 동시에 같은 이벤트가 들어오면 PK 제약 때문에 한쪽 insert는 실패하고 그 트랜잭션은 통째로 롤백된다.
      * 이 검사는 외부 호출(게이트웨이)보다 먼저 해야 중복 이벤트가 실제 결제를 일으키지 않는다.
      */
-    private boolean alreadyProcessed(String eventId) {
+    private boolean alreadyProcessed(String eventId, String eventType) {
         if (processedEventRepository.existsById(eventId)) {
             log.info("이미 처리한 이벤트라 건너뜀 eventId={}", eventId);
             return true;
         }
-        processedEventRepository.saveAndFlush(new ProcessedEvent(eventId, StockReservedPayload.EVENT_TYPE));
+        processedEventRepository.saveAndFlush(new ProcessedEvent(eventId, eventType));
         return false;
     }
 }
