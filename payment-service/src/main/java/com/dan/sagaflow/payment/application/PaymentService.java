@@ -71,7 +71,8 @@ public class PaymentService {
     }
 
     /**
-     * 주문이 취소되었을 때의 처리. 지금은 골격이라 로그만 남긴다. 취소 표시와 환불은 Day 64 이후에 붙인다.
+     * 주문이 취소되었을 때의 처리. 결제 기록이 없으면 CANCELLED 표시를 남긴다. (Day 64)
+     * 표시를 보고 결제를 건너뛰는 것은 Day 65, 이미 성공한 결제의 환불은 Day 68에서 붙인다.
      *
      * <p>멱등: 이미 처리한 eventId면 아무것도 하지 않는다.
      */
@@ -80,7 +81,13 @@ public class PaymentService {
         if (alreadyProcessed(eventId, OrderCancelledPayload.EVENT_TYPE)) {
             return;
         }
-        log.info("주문 취소 수신 orderId={} reason={}", cancelled.orderId(), cancelled.reason());
+        Long orderId = cancelled.orderId();
+        if (paymentRepository.existsByOrderId(orderId)) {
+            log.info("결제 기록이 있는 주문의 취소 수신 orderId={} reason={}", orderId, cancelled.reason());
+            return;
+        }
+        paymentRepository.save(Payment.cancelled(orderId));
+        log.info("결제 전에 취소된 주문으로 표시 orderId={} reason={}", orderId, cancelled.reason());
     }
 
     /**
