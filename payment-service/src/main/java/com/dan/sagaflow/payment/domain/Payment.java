@@ -63,6 +63,11 @@ public class Payment {
         this.status = PaymentStatus.REFUNDED;
     }
 
+    /** 결제하기 전에 주문이 취소되었다는 표시. 받은 돈이 없으므로 금액은 0이다. (Day 64) */
+    public static Payment cancelled(Long orderId) {
+        return new Payment(orderId, 0, PaymentStatus.CANCELLED, null);
+    }
+
     @PrePersist
     void onCreate() {
         this.createdAt = LocalDateTime.now();
